@@ -614,6 +614,7 @@ const HostessView = React.memo(function HostessView({
                   <div className="sr-field"><label className="sr-fieldLabel">Dietary Restrictions</label><select className="sr-input" value={phoneResForm.dietary} onChange={e => setPhoneResForm({...phoneResForm, dietary: e.target.value})} disabled={isBlackout}><option>None</option><option>Vegetarian</option><option>Vegan</option><option>Gluten Free</option><option>Dairy Free</option><option>Nut Allergy</option><option>Shellfish Allergy</option></select></div>
                   <div className="sr-field sr-span2"><label className="sr-fieldLabel">Notes</label><textarea className="sr-textarea" value={phoneResForm.notes} onChange={e => setPhoneResForm({...phoneResForm, notes: e.target.value})} disabled={isBlackout}/></div>
                 </div>
+                <p style={{fontSize:'0.72rem',color: LM_COLORS.textFaint,margin:'16px 0 0',lineHeight:'1.5'}}><strong style={{color: LM_COLORS.danger}}>IMPORTANT NOTE:</strong> By taking their phone number, the guest verbally consents to receive 1 SMS confirming this reservation. Msg &amp; data rates may apply. Reply <strong>STOP</strong> to opt out.</p>
                 <button className="sr-btn sr-btnPrimary" style={{marginTop: '20px', opacity: (isBlackout || phoneResLoading) ? 0.5 : 1}} onClick={async () => { const ok = await onAddPhoneRes(); if (ok) setActiveTab("reservations"); }} disabled={isBlackout || phoneResLoading}>{phoneResLoading ? 'Saving...' : 'Confirm Phone Reservation'}</button>
               </div>
             )}
@@ -1704,6 +1705,7 @@ const ManagerView = React.memo(function ManagerView({ dateISO, dateLabel, stepDa
               </select>
             </div>
             <div style={{ marginBottom: 22 }}><label style={mgLabel}>Notes</label><textarea rows={3} style={{ ...mgInput, resize: 'vertical', lineHeight: 1.5 }} value={addForm.notes} onChange={aef('notes')} /></div>
+            <p style={{fontSize: '0.7rem', color: '#8A7C6B', margin: '0 0 14px', lineHeight: 1.5}}><strong style={{color: '#E27B5C'}}>IMPORTANT NOTE:</strong> {addMode === 'walkin' ? 'By taking their phone number, the guest verbally consents to receive up to 2 SMS notifications (waitlist confirmation + table ready).' : 'By taking their phone number, the guest verbally consents to receive 1 SMS confirming this reservation.'} Msg &amp; data rates may apply. Reply <strong>STOP</strong> to opt out.</p>
             <button onClick={addMode === 'walkin' ? handleAddWalkin : handleAddReservation} disabled={addSaving}
               style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 18, borderRadius: 14, border: '1px solid rgba(233,182,92,0.55)', background: 'linear-gradient(180deg,#E9B65C,#E27B5C)', color: '#2A1704', fontFamily: 'inherit', fontWeight: 700, fontSize: '0.95rem', cursor: addSaving ? 'not-allowed' : 'pointer', opacity: addSaving ? 0.7 : 1, boxShadow: '0 16px 34px -16px rgba(226,123,92,.6)' }}>
               {addSaving ? 'Saving…' : addMode === 'walkin' ? 'Add to Wait List' : 'Confirm Reservation'}
