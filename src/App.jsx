@@ -862,7 +862,8 @@ const HostessView = React.memo(function HostessView({
                         const results = await Promise.all([...pendingAssignTables].map(id => assignServersToTable(id, servers)));
                         const failed = results.find(r => r?.error);
                         if (failed) { alert('Assign failed: ' + failed.error.message); return; }
-                        await Promise.all([...pendingAssignTables].map(id => logTableOcc(id, servers, dateISO)));
+                        const alreadyOccupied = [...pendingAssignTables].filter(id => tableStatuses[id] === 'occ');
+                        await Promise.all(alreadyOccupied.map(id => logTableOcc(id, servers, dateISO)));
                         const { data } = await fetchTableEvents(dateISO);
                         setTableEvents(data || []);
                         setAssignMode(false); setAssigningServers(new Set()); setPendingAssignTables(new Set());
