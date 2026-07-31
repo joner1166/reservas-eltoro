@@ -447,7 +447,14 @@ const HostessView = React.memo(function HostessView({
   const [serverMenuMode, setServerMenuMode] = useState(null);
   const [tableEvents, setTableEvents] = useState([]);
   useEffect(() => {
-    fetchTableEvents(dateISO).then(({ data }) => setTableEvents(data || [])).catch(() => setTableEvents([]));
+    const load = () =>
+      fetchTableEvents(dateISO).then(({ data }) => setTableEvents(data || [])).catch(() => setTableEvents([]));
+    load();
+    const channel = supabase
+      .channel('table_events_rt')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'table_events' }, load)
+      .subscribe();
+    return () => supabase.removeChannel(channel);
   }, [dateISO]);
 
   const mainRef = useRef(null);
@@ -530,7 +537,14 @@ const HostessView = React.memo(function HostessView({
               <button className="sr-btn-mini" onClick={() => stepDate(1)}>›</button>
               <button
                 className="sr-btn-mini"
-                onClick={async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } }}
+                onClick={async () => {
+                  setRefreshing(true);
+                  try {
+                    await onRefresh();
+                    const { data } = await fetchTableEvents(dateISO);
+                    setTableEvents(data || []);
+                  } finally { setRefreshing(false); }
+                }}
                 title="Refresh"
                 style={{ fontSize: '16px', opacity: refreshing ? 0.6 : 1 }}
                 disabled={refreshing}
@@ -2445,6 +2459,14 @@ export default function App() {
   const handleRefreshRows = async () => {
     const { data } = await fetchRowsForDay(supabase, dateISO);
     setRows(data || []);
+    const { data: tsData } = await supabase.from('table_status').select('id, status, server_names');
+    if (tsData) {
+      const statusMap = {};
+      const serverMap = {};
+      tsData.forEach(r => { statusMap[r.id] = r.status; serverMap[r.id] = r.server_names || []; });
+      setTableStatuses(statusMap);
+      setTableServerNames(serverMap);
+    }
   };
 
   // --- RENDER ---
