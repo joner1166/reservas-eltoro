@@ -471,6 +471,25 @@ const HostessView = React.memo(function HostessView({
       setExitingIds(prev => { const s = new Set(prev); s.delete(id); return s; });
     }, 200);
   };
+
+  // Confirmación de dos toques para "Seat": evita sentar por error con un toque accidental
+  // al hacer scroll en tablet. Un toque marca la fila como pendiente (3s), un segundo toque confirma.
+  const pendingSeatTimers = useRef({});
+  const [pendingSeatIds, setPendingSeatIds] = useState(new Set());
+  const handleSeatClick = (party) => {
+    if (pendingSeatIds.has(party.id)) {
+      clearTimeout(pendingSeatTimers.current[party.id]);
+      delete pendingSeatTimers.current[party.id];
+      setPendingSeatIds(prev => { const s = new Set(prev); s.delete(party.id); return s; });
+      animateThenAct(party.id, () => onSeatParty(party));
+    } else {
+      setPendingSeatIds(prev => new Set(prev).add(party.id));
+      pendingSeatTimers.current[party.id] = setTimeout(() => {
+        setPendingSeatIds(prev => { const s = new Set(prev); s.delete(party.id); return s; });
+        delete pendingSeatTimers.current[party.id];
+      }, 3000);
+    }
+  };
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 60000);
@@ -695,10 +714,13 @@ const HostessView = React.memo(function HostessView({
                       >
                         {item.notified_at ? 'Notified' : 'Notify'}
                       </button>
-                      <button style={seatButtonStyle} onClick={() => animateThenAct(item.id, () => onSeatParty(item))}>
-                        Seat
+                      <button
+                        style={{ ...seatButtonStyle, ...(pendingSeatIds.has(item.id) ? { background: LM_COLORS.danger, color: '#fff' } : {}) }}
+                        onClick={() => handleSeatClick(item)}
+                      >
+                        {pendingSeatIds.has(item.id) ? 'Confirm?' : 'Seat'}
                       </button>
-                      <button style={{ ...seatButtonStyle, background: '#fff', color: LM_COLORS.danger, border: `1px solid ${LM_COLORS.danger}` }} onClick={() => animateThenAct(item.id, () => onRemoveFromWaitlist(item))}>
+                      <button style={{ ...seatButtonStyle, background: '#fff', color: LM_COLORS.danger, border: `1px solid ${LM_COLORS.danger}` }} onClick={() => { if (!window.confirm(`Remove ${item.firstName} ${item.lastName} from the wait list?`)) return; animateThenAct(item.id, () => onRemoveFromWaitlist(item)); }}>
                         Remove
                       </button>
                     </div>
@@ -742,7 +764,12 @@ const HostessView = React.memo(function HostessView({
                       })()}
                     </div>
                     <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
-                      <button style={seatButtonStyle} onClick={() => animateThenAct(res.id, () => onSeatParty(res))}>Seat</button>
+                      <button
+                        style={{ ...seatButtonStyle, ...(pendingSeatIds.has(res.id) ? { background: LM_COLORS.danger, color: '#fff' } : {}) }}
+                        onClick={() => handleSeatClick(res)}
+                      >
+                        {pendingSeatIds.has(res.id) ? 'Confirm?' : 'Seat'}
+                      </button>
                       <button style={{ ...seatButtonStyle, background: res.notified_at ? LM_COLORS.success : LM_COLORS.goldDark, color: '#fff', cursor: res.notified_at ? 'default' : 'pointer' }} onClick={() => !res.notified_at && onNotifyReady(res)}>{res.notified_at ? 'Notified' : 'Notify'}</button>
                       <button style={{ ...seatButtonStyle, background: '#fff', color: LM_COLORS.textDark, boxShadow: 'none', border: `1px solid ${LM_COLORS.border}` }} onClick={() => setEditingRes({...res})}>Edit</button>
                       <button style={{ ...seatButtonStyle, background: '#fff', color: LM_COLORS.danger, border: `1px solid ${LM_COLORS.danger}` }} onClick={() => animateThenAct(res.id, () => onCancelRes(res))}>Cancel</button>
@@ -1888,7 +1915,226 @@ const ManagerView = React.memo(function ManagerView({ dateISO, dateLabel, stepDa
 /*******************************************************
  * BLOQUE 8 — APP (CONTROLLER PRINCIPAL)
  *******************************************************/
+// --- SELF CHECK-IN (QR) — el cliente se une solo a la wait list en /checkin ---
+const CHECKIN_STORAGE_KEY = 'toro_selfcheckin_last';
+const CHECKIN_EMPTY_FORM = {
+  firstName: '', lastName: '', phone: '', phoneCode: '+1',
+  celebration: 'None', dietary: 'None', notes: '', smsOptIn: false,
+};
+
+function SelfCheckInConfirmationView({ firstName, smsSent, onAnother }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '8px', padding: '8px 0 24px' }}>
+      <div style={{ fontSize: '12px', letterSpacing: '5px', color: 'oklch(78% 0.13 85)', textTransform: 'uppercase', marginBottom: '20px', fontFamily: "'Jost',sans-serif" }}>
+        You're on the Waitlist
+      </div>
+      <div style={{ fontFamily: "'Playfair Display',serif", fontWeight: '600', fontSize: '2.4rem', lineHeight: '1.25', color: 'oklch(97% 0.01 90)', maxWidth: '480px' }}>
+        Thank you for checking in, {firstName}!
+      </div>
+      <div style={{ fontSize: '15px', color: 'oklch(70% 0.02 90)', marginTop: '14px', maxWidth: '360px', lineHeight: 1.6, fontFamily: "'Jost',sans-serif" }}>
+        {smsSent
+          ? 'We will text you as soon as your table is ready. Please stay close to the restaurant.'
+          : 'Our host will call your name as soon as your table is ready. Please stay close to the restaurant.'}
+      </div>
+      <div className="sr-client-divider" />
+      <button className="sr-btn sr-btnPrimary" onClick={onAnother} style={{ width: '100%', maxWidth: '340px', marginTop: '4px' }}>
+        Check In Another Party
+      </button>
+    </div>
+  );
+}
+
+function SelfCheckInView() {
+  const [form, setForm] = useState(CHECKIN_EMPTY_FORM);
+  const [guests, setGuests] = useState(2);
+  const [blackoutDates, setBlackoutDates] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [smsReminderShown, setSmsReminderShown] = useState(false);
+  const [done, setDone] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CHECKIN_STORAGE_KEY) || 'null');
+      if (saved && saved.dateISO === dateISOFromDate(new Date())) return saved;
+    } catch (_) {}
+    return null;
+  });
+  const submittingRef = useRef(false);
+  const updateForm = (key, val) => setForm(prev => ({ ...prev, [key]: val }));
+
+  useEffect(() => {
+    supabase.from('blackout_dates').select('date_iso, type').then(({ data }) => {
+      if (data) setBlackoutDates(data);
+    });
+  }, []);
+
+  const todayISO = dateISOFromDate(new Date());
+  const isClosed = !isRestaurantOpen(todayISO) ||
+    blackoutDates.some(b => b.date_iso === todayISO && (b.type || 'closed') === 'closed');
+
+  const handleSubmit = async () => {
+    if (submittingRef.current) return;
+    setError('');
+    const digits = form.phone.replace(/\D/g, '');
+    if (!form.firstName.trim()) return setError('Please enter your first name.');
+    if (!guests || guests < 1) return setError('Please enter the number of guests.');
+    if (form.smsOptIn && digits.length < 7) return setError('Please enter a valid phone number to receive SMS updates.');
+    if (!form.smsOptIn && !smsReminderShown) {
+      setSmsReminderShown(true);
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    const now = new Date();
+    const timeHHMM = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    const cancelToken = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const fullPhone = form.phoneCode + digits;
+    const smsOptIn = form.smsOptIn && digits.length >= 7;
+
+    try {
+      const { error: insertError } = await insertWaitlistRecord({
+        firstName: form.firstName.trim().toUpperCase(),
+        lastName: form.lastName.trim().toUpperCase(),
+        guests,
+        dateISO: todayISO,
+        timeHHMM,
+        phone: digits ? fullPhone : '',
+        email: null,
+        celebration: form.celebration,
+        dietary: form.dietary,
+        notes: form.notes.trim() || null,
+        status: 'waitlist',
+        source: 'walkin',
+        cancel_token: cancelToken,
+        estimated_wait: 15,
+        sms_opt_in: smsOptIn,
+      });
+      if (insertError) throw insertError;
+
+      if (smsOptIn) {
+        try {
+          await fetch('/.netlify/functions/send-sms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              type: 'waitlist',
+              phone: fullPhone,
+              firstName: form.firstName.trim(),
+              guests,
+              dateLabel: formatDateLabel(todayISO),
+              timeLabel: formatTimeLabel(timeHHMM),
+              cancel_token: cancelToken,
+            }),
+          });
+        } catch (e) {
+          console.error('SMS waitlist fail:', e);
+        }
+      }
+
+      const result = { firstName: form.firstName.trim(), smsSent: smsOptIn, dateISO: todayISO };
+      try { localStorage.setItem(CHECKIN_STORAGE_KEY, JSON.stringify(result)); } catch (_) {}
+      setDone(result);
+      setForm(CHECKIN_EMPTY_FORM);
+      setGuests(2);
+      setSmsReminderShown(false);
+    } catch (e) {
+      console.error(e);
+      setError('Something went wrong. Please try again or let our host know you are here.');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const anotherParty = () => {
+    try { localStorage.removeItem(CHECKIN_STORAGE_KEY); } catch (_) {}
+    setDone(null);
+    setSmsReminderShown(false);
+  };
+
+  const notice = (color, bg, border, text) => (
+    <div style={{ marginTop: '20px', textAlign: 'center', color, background: bg, border: `1px solid ${border}`, padding: '15px', borderRadius: '8px' }}>{text}</div>
+  );
+
+  return (
+    <div className="sr-page sr-form-step">
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;1,500&family=Jost:wght@300;400;500;600&display=swap');`}</style>
+      <div className="sr-client-col">
+        <img src="/logo.png" alt="Il Toro E La Capra" className="sr-logo" />
+        <div className="sr-client-divider" />
+        {done ? (
+          <SelfCheckInConfirmationView firstName={done.firstName} smsSent={done.smsSent} onAnother={anotherParty} />
+        ) : (
+          <main className="sr-card">
+            <section className="sr-form">
+              <div style={{ textAlign: 'center', marginBottom: '22px' }}>
+                <div style={{ fontSize: '12px', letterSpacing: '5px', color: 'oklch(78% 0.13 85)', textTransform: 'uppercase', fontFamily: "'Jost',sans-serif" }}>Self Check-In</div>
+                <div style={{ fontFamily: "'Playfair Display',serif", fontWeight: 600, fontSize: '1.7rem', color: 'oklch(97% 0.01 90)', marginTop: '10px' }}>Join our waitlist</div>
+              </div>
+              {isClosed ? notice('oklch(78% 0.13 28)', 'oklch(30% 0.08 28 / 0.3)', 'oklch(60% 0.14 28 / 0.4)', 'We are closed today, but please visit us on any other date! We will be more than happy to host your party.') : (
+                <>
+                  <div style={{ marginBottom: '22px' }}>
+                    <label className="sr-fieldLabel" style={{ display: 'block', marginBottom: '10px' }}>Party size</label>
+                    <div className="sr-guest-box">
+                      <input
+                        type="number" min="1" max={MAX_CLIENT_GUESTS} inputMode="numeric"
+                        className="sr-guest-box-value" placeholder="Guest Number"
+                        value={guests ?? ''}
+                        onChange={e => setGuests(e.target.value === '' ? null : Math.min(Math.max(parseInt(e.target.value) || 1, 1), MAX_CLIENT_GUESTS))}
+                      />
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button type="button" className="sr-stepper-btn" onClick={() => setGuests(g => Math.max((g ?? 0) - 1, 1))}>−</button>
+                        <button type="button" className="sr-stepper-btn" onClick={() => setGuests(g => Math.min((g ?? 0) + 1, MAX_CLIENT_GUESTS))}>+</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="sr-formGrid">
+                    <div className="sr-field"><label className="sr-fieldLabel">First name</label><input className="sr-input" placeholder="Jane" value={form.firstName} onChange={e => updateForm('firstName', e.target.value)} /></div>
+                    <div className="sr-field"><label className="sr-fieldLabel">Last name</label><input className="sr-input" placeholder="Doe" value={form.lastName} onChange={e => updateForm('lastName', e.target.value)} /></div>
+                    <div className="sr-field sr-span2"><label className="sr-fieldLabel">Telephone</label><div style={{ display: 'flex', gap: '10px' }}><select className="sr-input" style={{ width: '110px', flexShrink: 0 }} value={form.phoneCode} onChange={e => updateForm('phoneCode', e.target.value)}>{COUNTRY_CODES.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}</select><input className="sr-input" style={{ flex: 1 }} type="tel" inputMode="tel" value={form.phone} onChange={e => updateForm('phone', e.target.value)} placeholder="000-000-0000" /></div></div>
+                    <div className="sr-field sr-span2"><label className="sr-fieldLabel">Celebration</label><select className="sr-input" value={form.celebration} onChange={e => updateForm('celebration', e.target.value)}><option>None</option><option>Birthday</option><option>Anniversary</option><option>Wedding</option><option>Graduation</option><option>Other</option></select></div>
+                    <div className="sr-field sr-span2"><label className="sr-fieldLabel">Dietary Restrictions</label><select className="sr-input" value={form.dietary} onChange={e => updateForm('dietary', e.target.value)}><option>None</option><option>Vegetarian</option><option>Vegan</option><option>Gluten Free</option><option>Dairy Free</option><option>Nut Allergy</option><option>Shellfish Allergy</option></select></div>
+                    <div className="sr-field sr-span2"><label className="sr-fieldLabel">Notes</label><textarea className="sr-textarea" placeholder="Anything we should know?" value={form.notes} onChange={e => updateForm('notes', e.target.value)} /></div>
+                  </div>
+                  {smsReminderShown && !form.smsOptIn && (
+                    <div style={{ margin: '12px 0 0', padding: '10px 14px', background: 'oklch(93% 0.06 85)', border: '1px solid oklch(80% 0.1 80)', borderRadius: '10px', fontSize: '0.78rem', color: 'oklch(45% 0.12 70)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '1.1rem' }}>📱</span>
+                      <span>Don't miss your table-ready alert! Check the box below to receive SMS notifications. You can still join the waitlist without it.</span>
+                    </div>
+                  )}
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', margin: '12px 0 4px', cursor: 'pointer', fontSize: '0.78rem', color: 'oklch(62% 0.02 90)', lineHeight: '1.7', outline: smsReminderShown && !form.smsOptIn ? '2px solid oklch(80% 0.1 80)' : 'none', borderRadius: '8px', padding: smsReminderShown && !form.smsOptIn ? '6px 8px' : '0' }}>
+                    <input type="checkbox" checked={form.smsOptIn} onChange={e => updateForm('smsOptIn', e.target.checked)} style={{ marginTop: '3px', flexShrink: 0, width: '16px', height: '16px', accentColor: 'oklch(78% 0.13 85)' }} />
+                    <span>
+                      I agree to receive SMS notifications about my wait from Il Toro E La Capra (up to 2 messages: waitlist confirmation + table ready). Msg &amp; data rates may apply. Reply <strong>STOP</strong> to cancel, <strong>HELP</strong> for help. Consent is not required to join the waitlist.{' '}
+                      <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>
+                      {' | '}
+                      <a href="/terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a>
+                    </span>
+                  </label>
+                  {error && notice('oklch(82% 0.1 80)', 'oklch(30% 0.06 80 / 0.3)', 'oklch(65% 0.12 80 / 0.4)', error)}
+                  <div className="sr-actions">
+                    <button className="sr-btn sr-btnPrimary" style={{ width: '100%' }} onClick={handleSubmit} disabled={submitting}>{submitting ? 'Joining...' : 'Join Waitlist'}</button>
+                  </div>
+                </>
+              )}
+              <div className="sr-foot">
+                If your party is over {MAX_CLIENT_GUESTS} people please ask our host so we can properly accommodate you.
+              </div>
+            </section>
+          </main>
+        )}
+        <div style={{ marginTop: 28, fontSize: 12, letterSpacing: '0.5px', color: 'oklch(45% 0.015 90)', textAlign: 'center' }}>© 2026 Software developed by joner1166 all rights reserved</div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  if (window.location.pathname === '/checkin') return <SelfCheckInView />;
+  return <MainApp />;
+}
+
+function MainApp() {
   const isSubmitting = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [walkinLoading, setWalkinLoading] = useState(false);
@@ -2172,7 +2418,7 @@ export default function App() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               type: "waitlist",
-              phone: walkInForm.phone,
+              phone: newEntry.phone,
               firstName: walkInForm.firstName,
               guests: guests || 1,
               dateLabel,
@@ -2185,7 +2431,7 @@ export default function App() {
         }
       }
 
-      setWalkInForm({ firstName: "", lastName: "", phone: "", celebration: "None", dietary: "None", notes: "" });
+      setWalkInForm({ firstName: "", lastName: "", phone: "", phoneCode: "+1", celebration: "None", dietary: "None", notes: "" });
       setEstimatedWait(15);
       return true;
     } catch (e) {

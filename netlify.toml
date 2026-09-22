@@ -25,6 +25,11 @@
   to = "/managerview.html"
   status = 200
 
+[[redirects]]
+  from = "/checkin"
+  to = "/index.html"
+  status = 200
+
 # 🔥 DESPUÉS SPA
 [[redirects]]
   from = "/*"
