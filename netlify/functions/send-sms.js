@@ -1,18 +1,6 @@
 const twilio = require("twilio");
 const { createClient } = require("@supabase/supabase-js");
 
-// Plantillas exactas registradas en la campaña A2P 10DLC de Il Toro E La Capra
-// (Messaging Service MG10707fdcaa64a7253b623cc058f5c661) — los 3 "Message Samples" sometidos a Twilio.
-// No modificar el texto ni agregar tipos nuevos sin volver a someter la campaña a revisión de Twilio.
-const TEMPLATES = {
-  confirm: ({ name, guests, dateLabel, timeLabel }) =>
-    `Hi ${name}, your reservation for ${guests} people at Il Toro E La Capra on ${dateLabel} at ${timeLabel} is confirmed. We look forward to serving you! Reply STOP to opt out.`,
-  waitlist: ({ name, guests }) =>
-    `Hi ${name}, you have successfully joined the waitlist for ${guests} people at Il Toro E La Capra. We will text you as soon as a table opens up. Reply STOP to opt out.`,
-  table_ready: ({ name, guests }) =>
-    `Hi ${name}, your table for ${guests} people is ready at Il Toro E La Capra! We will hold it for 10 minutes. Please head to the host podium. Reply STOP to opt out.`,
-};
-
 exports.handler = async (event) => {
   if (event.httpMethod !== "POST") {
     return { statusCode: 405, body: "Method Not Allowed" };
@@ -25,11 +13,8 @@ exports.handler = async (event) => {
     return { statusCode: 400, body: "Invalid JSON" };
   }
 
-  const { type, phone, firstName, dateLabel, timeLabel, guests, cancel_token } = payload;
+  const { type = "confirm", phone, firstName, dateLabel, timeLabel, guests, cancel_token } = payload;
 
-  if (!TEMPLATES[type]) {
-    return { statusCode: 400, body: JSON.stringify({ error: `Unsupported message type: ${type}` }) };
-  }
   if (!phone) return { statusCode: 400, body: "Phone required" };
   if (!cancel_token) return { statusCode: 400, body: "cancel_token required to verify SMS consent" };
 
@@ -57,9 +42,44 @@ exports.handler = async (event) => {
   }
 
   const name = (firstName || "").trim() || "there";
-  const messageBody = TEMPLATES[type]({ name, guests: guests ?? "", dateLabel: dateLabel || "", timeLabel: timeLabel || "" });
+
+  const manageLink = `${process.env.URL}/manage?token=${encodeURIComponent(cancel_token)}`;
 
   const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+
+  let messageBody = "";
+
+  switch (type) {
+    case "waitlist":
+      messageBody =
+        `Il Toro E La Capra\n\n` +
+        `Hi ${name}, you're on our waitlist.\n\n` +
+        `Party of ${guests ?? ""}.\n\n` +
+        `We'll text you when your table is ready. Thanks for your patience!\n\n` +
+        `Msg & data rates may apply. Reply STOP to opt-out.`;
+      break;
+
+    case "table_ready":
+      messageBody =
+        `Il Toro E La Capra\n\n` +
+        `Your table is ready, ${name}!\n\n` +
+        `Please check in with the hostess within 10 minutes to hold your table.\n\n` +
+        `See you soon! Reply STOP to opt-out.`;
+      break;
+
+    case "confirm":
+    default:
+      messageBody =
+        `Il Toro E La Capra\n\n` +
+        `Reservation Confirmed!\n\n` +
+        `Hi ${name}, we look forward to hosting you.\n\n` +
+        `Date: ${dateLabel || ""}\n` +
+        `Time: ${timeLabel || ""}\n` +
+        `Guests: ${guests ?? ""}\n\n` +
+        `Need to make changes? Manage or cancel your reservation: ${manageLink}\n\n` +
+        `Reply STOP to opt-out.`;
+      break;
+  }
 
   try {
     await client.messages.create({

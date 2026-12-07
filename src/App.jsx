@@ -6,6 +6,7 @@ import React, { useMemo, useRef, useState, useEffect, useCallback } from "react"
 import { createClient } from "@supabase/supabase-js";
 import "./App.css";
 import logo from "/logo.png"; // Logo principal para la interfaz
+import ManageReservation from "./ManageReservation";
 
 /*******************************************************
  * BLOQUE 1 — CONFIG / CONSTANTES
@@ -268,7 +269,7 @@ async function updateReservationRecord(id, data) {
 async function cancelReservation(id) {
   return supabase
     .from("reservations")
-    .update({ status: "cancelled" })
+    .update({ status: "cancelled", cancelled_by: "hostess" })
     .eq("id", id);
 }
 
@@ -816,6 +817,7 @@ const HostessView = React.memo(function HostessView({
                         <span style={{ fontWeight: '700', color: LM_COLORS.textFaint }}>{item.timeHHMM ? formatTimeLabel(item.timeHHMM) : ""}</span>
                       </div>
                       {item.phone && <div style={{ fontSize: '0.68rem', color: LM_COLORS.textFaint, marginTop: '2px' }}>{item.phone}</div>}
+                      {item.cancelled_by && <div style={{ color: LM_COLORS.textFaint, fontSize: '0.64rem', marginTop: '4px', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Canceled by {item.cancelled_by === 'client' ? 'Client' : 'Hostess'}</div>}
                       {item.notes && <div style={{ color: LM_COLORS.textFaint, fontSize: '0.68rem', marginTop: '4px', fontStyle: 'italic' }}>"{item.notes}"</div>}
                     </div>
                     <div style={{ flexShrink: 0 }}>
@@ -1553,6 +1555,7 @@ function RecordCard({ r, onClick }) {
         {sourceLabel && <div>Source: <strong style={{ color: '#F1E8DA', fontWeight: 600 }}>{sourceLabel}</strong></div>}
         {r.celebration && r.celebration !== 'None' && <div>Celebration: <strong style={{ color: '#E9B65C', fontWeight: 600 }}>{r.celebration}</strong></div>}
         {r.dietary && r.dietary !== 'None' && <div>Dietary: <strong style={{ color: '#E9B65C', fontWeight: 600 }}>{r.dietary}</strong></div>}
+        {r.status === 'cancelled' && r.cancelled_by && <div>Canceled by: <strong style={{ color: '#F1E8DA', fontWeight: 600 }}>{r.cancelled_by === 'client' ? 'Client' : 'Hostess'}</strong></div>}
       </div>
       {r.notes && <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(227,169,74,0.08)', fontSize: 14, color: '#8A7C6B' }}>Notes: <strong style={{ color: '#F1E8DA', fontWeight: 600 }}>{r.notes}</strong></div>}
     </div>
@@ -2131,6 +2134,7 @@ function SelfCheckInView() {
 
 export default function App() {
   if (window.location.pathname === '/checkin') return <SelfCheckInView />;
+  if (window.location.pathname === '/manage') return <ManageReservation />;
   return <MainApp />;
 }
 
@@ -2576,10 +2580,10 @@ function MainApp() {
 
   const handleUndoCancel = useCallback(async (item) => {
     const originalStatus = item.source === 'walkin' ? 'waitlist' : 'reserved';
-    setRows(prev => prev.map(r => r.id === item.id ? { ...r, status: originalStatus, notified_at: null } : r));
-    const { error } = await updateReservationRecord(item.id, { status: originalStatus, notified_at: null });
+    setRows(prev => prev.map(r => r.id === item.id ? { ...r, status: originalStatus, notified_at: null, cancelled_by: null } : r));
+    const { error } = await updateReservationRecord(item.id, { status: originalStatus, notified_at: null, cancelled_by: null });
     if (error) {
-      setRows(prev => prev.map(r => r.id === item.id ? { ...r, status: 'cancelled', notified_at: item.notified_at } : r));
+      setRows(prev => prev.map(r => r.id === item.id ? { ...r, status: 'cancelled', notified_at: item.notified_at, cancelled_by: item.cancelled_by } : r));
       alert("Error reverting cancellation.");
     }
   }, []);
