@@ -38,16 +38,17 @@ exports.handler = async (event) => {
   try {
     const hours = getDayHours(dateISO);
 
-    // En El Toro blackout_dates solo tiene bloqueos de día completo
-    // (date_iso es PK; type = 'closed' | 'walkin_only'), sin start_time/end_time.
     const { data: blackoutRows, error } = await supabase
       .from("blackout_dates")
-      .select("type")
+      .select("start_time,end_time,type")
       .eq("date_iso", dateISO);
 
     if (error) throw error;
 
-    const fullDay = (blackoutRows || [])[0];
+    const fullDay = (blackoutRows || []).find((b) => !b.start_time);
+    const timeBlocks = (blackoutRows || [])
+      .filter((b) => b.start_time && b.end_time)
+      .map((b) => ({ start_time: b.start_time, end_time: b.end_time }));
 
     return {
       statusCode: 200,
@@ -57,7 +58,7 @@ exports.handler = async (event) => {
         close: hours?.close || null,
         fullDayBlocked: !!fullDay,
         fullDayType: fullDay ? fullDay.type || "closed" : null,
-        blocks: [],
+        blocks: timeBlocks,
       }),
     };
   } catch (err) {
