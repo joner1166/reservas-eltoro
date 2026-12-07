@@ -119,20 +119,16 @@ exports.handler = async (event) => {
       };
     }
 
+    // En El Toro blackout_dates solo tiene bloqueos de día completo
+    // (closed o walk-in only), sin start_time/end_time: cualquier fila bloquea el día.
     const { data: blackoutRows, error: blackoutError } = await supabase
       .from("blackout_dates")
-      .select("start_time,end_time")
+      .select("date_iso")
       .eq("date_iso", dateISO);
 
     if (blackoutError) throw blackoutError;
 
-    const requestedMins = minutesFromHHMM(timeHHMM);
-    const isBlocked = (blackoutRows || []).some((b) => {
-      if (!b.start_time) return true; // full-day blackout (closed or walk-in only)
-      const start = minutesFromHHMM(b.start_time);
-      const end = minutesFromHHMM(b.end_time);
-      return requestedMins >= start && requestedMins < end;
-    });
+    const isBlocked = (blackoutRows || []).length > 0;
 
     if (isBlocked) {
       return {
